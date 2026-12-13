@@ -1,0 +1,75 @@
+.auth-button {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.auth-button:hover {
+  background: var(--page);
+  border-color: #b7c8df;
+}
+
+.google-mark {
+  color: #4285f4;
+  font: 800 14px Arial, sans-serif;
+}
+
+.auth-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 14px 0;
+  padding: 9px 12px;
+  border: 1px solid #f0c7c1;
+  border-radius: 7px;
+  background: #fff3f1;
+  color: #9d4036;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.auth-feedback .icon-button {
+  flex: none;
+  color: inherit;
+}
+
+.auth-loading {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  background: var(--page);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+@media(max-width:760px) {
+  .auth-button {
+    width: 32px;
+    padding: 0;
+    gap: 0;
+  }
+
+  .auth-action-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+
+  .auth-button svg {
+    width: 14px;
+  }
+}
