@@ -36,7 +36,7 @@ service cloud.firestore {
 }
 ```
 
-Google sign-in is available from the top bar. Existing guest progress is copied to the first signed-in account; subsequent accounts load their own saved progress. Bookmarks, completed topics, preferences, and mock attempt state sync to that account. If Firebase is not configured, the app remains usable in guest mode and explains the missing setup when sign-in is selected. Configure the same Firebase values in the deployment environment before building.
+The sign-in page lets each learner continue with their own Google account; Google handles authentication, so the app never asks for a Google password. Existing guest progress is copied to the first signed-in account; subsequent accounts load their own saved progress. Bookmarks, completed topics, preferences, and mock attempt state sync to that account. If Firebase is not configured, the app remains usable in guest mode and explains the missing setup. Configure the same Firebase values in the deployment environment before building.
 
 ## Phase 1 features
 
@@ -47,7 +47,7 @@ Google sign-in is available from the top bar. Existing guest progress is copied 
 - Google sign-in through Firebase Authentication; bookmarks, completed topics, preferences, and mock attempts sync through per-user Firestore documents.
 - The syllabus includes quantitative aptitude, reasoning, English, general and financial awareness, computer awareness, and descriptive English topics.
 - IBPS PO Prelims target pattern: English Language (30/20 min), Quantitative Aptitude (35/20 min), and Reasoning Ability (35/20 min). The original Prelims bank contains 100 questions and supports a full 60-minute attempt.
-- IBPS PO Mains target pattern: Reasoning & Computer Aptitude (45/60 min), General / Economy / Banking Awareness (35/35 min), English (35/40 min), and Data Analysis & Interpretation (35/45 min). Both mock previews support early forward-only section completion and show results and answer reviews after submission. Each mock allows one attempt per local calendar day; in-progress attempts resume on the same day. Question IDs are tracked separately for each pattern and excluded from later attempts until its bank is exhausted.
+- IBPS PO Mains target pattern: Reasoning & Computer Aptitude (45/60 min), General / Economy / Banking Awareness (35/35 min), English (35/40 min), and Data Analysis & Interpretation (35/45 min). Mock results show answer reviews after submission and can be downloaded as a CSV with each question, selected answer, correct answer, and solution. Each mock allows one attempt per local calendar day; in-progress attempts resume on the same day. Question IDs are tracked separately for each pattern and excluded from later attempts until its bank is exhausted.
 - IBPS Clerk Prelims target: 100 questions and 100 marks in 60 minutes, split across English (30), Quantitative Aptitude (35), and Reasoning Ability (35).
 - IBPS Clerk Mains target from the provided 2026 reference: 160 questions, 200 marks, and 125 minutes. The configured split is 40 questions per section: General / Financial Awareness (50 marks/20 min), English (40 marks/35 min), Reasoning & Computer Aptitude (60 marks/35 min), and Quantitative Aptitude (50 marks/35 min). Section marks are weighted in the result.
 

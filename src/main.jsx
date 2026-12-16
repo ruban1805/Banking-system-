@@ -105,9 +105,47 @@ function App() {
 }
 
 function AppRoot() {
-  const { loading, user } = useAuth()
+  const { loading, user, error, clearError, isConfigured, signInWithGoogle } = useAuth()
+  const [guestMode, setGuestMode] = useState(false)
   if (loading) return <div className="auth-loading" role="status">Loading your study space…</div>
+  if (!user && !guestMode) {
+    return <SignInPage
+      error={error}
+      isConfigured={isConfigured}
+      onClearError={clearError}
+      onContinueAsGuest={() => setGuestMode(true)}
+      onSignIn={signInWithGoogle}
+    />
+  }
   return <App key={user?.uid || 'guest'} />
+}
+
+function SignInPage({ error, isConfigured, onClearError, onContinueAsGuest, onSignIn }) {
+  return <main className="sign-in-page">
+    <section className="sign-in-card" aria-labelledby="sign-in-title">
+      <a className="sign-in-brand" href="#home" aria-label="BankPrep home">
+        <span className="brand-symbol"><span /><span /><span /></span>
+        <span>bankprep<span className="brand-period">.</span></span>
+      </a>
+      <div className="sign-in-eyebrow"><ShieldCheck size={14} /> YOUR PERSONAL STUDY SPACE</div>
+      <h1 id="sign-in-title">Sign in to keep<br />your progress.</h1>
+      <p className="sign-in-copy">Use your own Google account to save your study progress and pick up where you left off on another visit.</p>
+      <button className="google-sign-in" onClick={onSignIn} disabled={!isConfigured}>
+        <span className="google-mark">G</span>
+        Continue with Google
+        <LogIn size={17} />
+      </button>
+      {!isConfigured && <p className="sign-in-setup" role="status">Google sign-in needs to be set up by the site owner in Firebase before it can be used.</p>}
+      {error && <div className="auth-feedback" role="alert">
+        <span>{error}</span>
+        <button className="icon-button" onClick={onClearError} aria-label="Dismiss sign-in message"><X size={15} /></button>
+      </div>}
+      <div className="sign-in-privacy"><ShieldCheck size={15} /><span>Google handles your sign-in securely. BankPrep never asks for or stores your Google password.</span></div>
+      <div className="sign-in-divider"><span>or</span></div>
+      <button className="guest-sign-in" onClick={onContinueAsGuest}>Continue as a guest</button>
+      <p className="sign-in-footnote">Guest progress stays on this device. You can connect a Google account later.</p>
+    </section>
+  </main>
 }
 
 function Root() {

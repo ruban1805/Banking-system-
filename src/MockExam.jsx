@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, CircleHelp, Clock3, Maximize2, Minimize2, RotateCcw, Send, ShieldCheck, Sparkles, Timer, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, CircleHelp, Clock3, Download, Maximize2, Minimize2, RotateCcw, Send, ShieldCheck, Sparkles, Timer, X } from 'lucide-react'
 import { IBPS_CLERK_MAINS, IBPS_CLERK_PRELIMS, IBPS_PO_MAINS, IBPS_PO_PRELIMS } from './config/examPatterns.js'
 import seedMainsQuestions from './seed/mainsQuestions.json'
 import { GENERATED_MAINS_QUESTIONS } from './seed/generatedMainsQuestions.js'
 import starterQuestions from './seed/questions.json'
 import { PRELIMS_QUESTIONS } from './seed/prelimsQuestions.js'
 import { CLERK_MAINS_QUESTIONS } from './seed/clerkMainsQuestions.js'
+import { createMockReviewCsv } from './lib/mockReviewCsv.js'
 import { removeLocalProgress, saveLocalProgress } from './lib/progressStorage.js'
 import './mock.css'
 
@@ -259,6 +260,20 @@ export default function MockExam({ onExit, pattern = IBPS_PO_MAINS }) {
   const accuracy = result.correct + result.wrong ? Math.round(result.correct / (result.correct + result.wrong) * 100) : 0
   const allQuestionsAnswered = attempt !== null && result.skipped === 0
 
+  function downloadAttemptReview() {
+    if (!attempt) return
+    const csv = createMockReviewCsv(pattern.name, sections, attempt)
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${pattern.id}-answer-review-${getLocalDateKey()}.csv`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
   if (phase === 'setup') return <section className="mock-setup">
     <button className="back-link" onClick={onExit}><ArrowLeft size={15} /> Study desk</button>
     <div className="mock-setup-heading"><div><div className="eyebrow"><span className="eyebrow-dot" /> UNIQUE-QUESTION PRACTICE PREVIEW</div><h1>{pattern.name}</h1><p>{pattern.difficulty ? `Question level: ${pattern.difficulty}. ` : ''}Questions appear once. One attempt is available per day.</p></div><span className="mock-level"><Sparkles size={14} />{pattern.difficulty?.toUpperCase() || 'MIXED'}</span></div>
@@ -276,6 +291,7 @@ export default function MockExam({ onExit, pattern = IBPS_PO_MAINS }) {
     <div className="mock-score-row"><div className="mock-score-primary"><span>ESTIMATED SCORE</span><strong>{score.toFixed(2)}<small> / {maxMarks}</small></strong></div><div><strong>{accuracy}%</strong><span>accuracy</span></div><div><strong>{result.correct}</strong><span>correct</span></div><div><strong>{result.wrong}</strong><span>wrong</span></div><div><strong>{result.skipped}</strong><span>skipped</span></div></div>
     <section className="mock-wrong-answers"><h2>{wrongAnswers.length ? `Questions to review (${wrongAnswers.length} incorrect)` : 'No incorrect answers'}</h2>{wrongAnswers.length ? wrongAnswers.map(({ sectionName, questionNumber, question, response }) => <article key={question.id}><span className="review-outcome">INCORRECT · {sectionName} · QUESTION {questionNumber}</span>{question.stimulus && <div className="mock-stimulus">{question.stimulus}</div>}<strong>{question.question}</strong><span>Your answer: {question.options.find(option => option.id === response.answer)?.text}</span><span>Correct answer: {question.options.find(option => option.id === question.correctAnswer)?.text}</span><p>Solution: {question.solution}</p></article>) : <p className="no-wrong-answers"><CheckCircle2 size={15} />You answered every attempted question correctly.</p>}</section>
     <div className="mock-result-sections">{config.sections.map((item, index) => { const sectionAttempt = attempt[index]; const correct = sectionAttempt.questions.filter((question, questionNumber) => sectionAttempt.responses[questionNumber].answer === question.correctAnswer).length; const answered = sectionAttempt.responses.filter(response => response.answer).length; return <div key={item.id}><span>{item.name}</span><strong>{correct} / {item.questions} correct</strong><small>{answered} attempted</small></div> })}</div>
+    <button className="button-primary mock-download" onClick={downloadAttemptReview}><Download size={15} />Download all answers (CSV)</button>
     <details className="mock-review"><summary>Review all {totalQuestions} answers and solutions</summary>{attempt.map((sectionAttempt, index) => <div className="mock-review-section" key={config.sections[index].id}><h3>{config.sections[index].name}</h3>{sectionAttempt.questions.map((question, questionNumber) => { const response = sectionAttempt.responses[questionNumber]; const outcome = !response.answer ? 'SKIPPED' : response.answer === question.correctAnswer ? 'CORRECT' : 'INCORRECT'; const userAnswer = question.options.find(option => option.id === response.answer)?.text || 'Not answered'; const correctAnswer = question.options.find(option => option.id === question.correctAnswer)?.text; const outcomeColor = outcome === 'CORRECT' ? '#438466' : outcome === 'SKIPPED' ? '#957530' : '#b85f54'; return <article key={question.id}><span className="review-outcome" style={{ color: outcomeColor }}>{outcome}</span><strong>{question.topic} · Question {questionNumber + 1}</strong>{question.stimulus && <div className="mock-stimulus">{question.stimulus}</div>}<span>Question: {question.question}</span><span>Your answer: {userAnswer}</span><span>Correct answer: {correctAnswer}</span><p>Solution: {question.solution}</p></article> })}</div>)}</details>
     <button className="button-primary" onClick={onExit}>Back to study desk<ArrowRight size={15} /></button>
   </section>
