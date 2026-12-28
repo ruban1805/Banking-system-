@@ -104,7 +104,6 @@ function App() {
       <nav className="main-nav" aria-label="Main navigation">
         <button className={`nav-item ${page === 'home' ? 'active' : ''}`} onClick={() => navigate('home')}><Home size={18} /><span>Overview</span></button>
         <button className={`nav-item ${page === 'topics' || page === 'lesson' ? 'active' : ''}`} onClick={() => navigate('topics')}><BookOpen size={18} /><span>Learn & practice</span><ChevronRight className="nav-chevron" size={15} /></button>
-        <button className={`nav-item ${page === 'mock-prelims' ? 'active' : ''}`} onClick={() => navigate('mock-prelims')}><Timer size={18} /><span>IBPS PO Prelims mock</span></button>
         <button className={`nav-item ${page === 'clerk-prelims' ? 'active' : ''}`} onClick={() => navigate('clerk-prelims')}><Timer size={18} /><span>IBPS Clerk Prelims mock</span></button>
         <button className={`nav-item ${page === 'clerk-mains' ? 'active' : ''}`} onClick={() => navigate('clerk-mains')}><Timer size={18} /><span>IBPS Clerk Mains mock</span></button>
         <button className={`nav-item ${page === 'revision' ? 'active' : ''}`} onClick={() => navigate('revision')}><Bookmark size={18} /><span>Revision list</span>{bookmarks.length > 0 && <span className="nav-count">{bookmarks.length}</span>}</button>
