@@ -4,6 +4,7 @@ import { IBPS_CLERK_MAINS, IBPS_CLERK_PRELIMS, IBPS_PO_MAINS, IBPS_PO_PRELIMS } 
 import { GENERATED_MAINS_QUESTIONS } from '../src/seed/generatedMainsQuestions.js'
 import { PRELIMS_QUESTIONS } from '../src/seed/prelimsQuestions.js'
 import { CLERK_MAINS_QUESTIONS } from '../src/seed/clerkMainsQuestions.js'
+import { normalizeQuestionText } from '../src/lib/questionSelection.js'
 
 const seedQuestions = JSON.parse(await readFile(new URL('../src/seed/mainsQuestions.json', import.meta.url), 'utf8'))
 const questions = [...seedQuestions, ...GENERATED_MAINS_QUESTIONS]
@@ -11,15 +12,18 @@ const questionIds = new Set()
 const questionTexts = new Set()
 
 for (const question of questions) {
+  const normalizedText = normalizeQuestionText(question.question)
+  assert.ok(typeof question.id === 'string' && question.id, 'Missing permanent question ID.')
+  assert.ok(normalizedText, `Missing question text: ${question.id}`)
   assert.ok(!questionIds.has(question.id), `Duplicate question ID: ${question.id}`)
-  assert.ok(!questionTexts.has(question.question), `Duplicate question text: ${question.question}`)
+  assert.ok(!questionTexts.has(normalizedText), `Duplicate question text: ${question.question}`)
   assert.equal(question.difficulty, 'Hard', `Unexpected difficulty: ${question.id}`)
   assert.equal(question.options.length, 4, `Expected four options: ${question.id}`)
   assert.equal(new Set(question.options.map(option => option.text)).size, 4, `Duplicate option text: ${question.id}`)
-  assert.ok(question.options.some(option => option.id === question.correctAnswer), `Invalid answer key: ${question.id}`)
+  assert.equal(question.options.filter(option => option.id === question.correctAnswer).length, 1, `Invalid answer key: ${question.id}`)
   assert.ok(question.solution, `Missing solution: ${question.id}`)
   questionIds.add(question.id)
-  questionTexts.add(question.question)
+  questionTexts.add(normalizedText)
 }
 
 for (const section of IBPS_PO_MAINS.sections) {
@@ -37,14 +41,17 @@ const prelimIds = new Set()
 const prelimTexts = new Set()
 
 for (const question of prelimQuestions) {
+  const normalizedText = normalizeQuestionText(question.question)
+  assert.ok(typeof question.id === 'string' && question.id, 'Missing permanent Prelims question ID.')
+  assert.ok(normalizedText, `Missing Prelims question text: ${question.id}`)
   assert.ok(!prelimIds.has(question.id), `Duplicate Prelims question ID: ${question.id}`)
-  assert.ok(!prelimTexts.has(question.question), `Duplicate Prelims question text: ${question.question}`)
+  assert.ok(!prelimTexts.has(normalizedText), `Duplicate Prelims question text: ${question.question}`)
   assert.equal(question.options.length, 4, `Expected four options: ${question.id}`)
   assert.equal(new Set(question.options.map(option => option.text)).size, 4, `Duplicate option text: ${question.id}`)
-  assert.ok(question.options.some(option => option.id === question.correctAnswer), `Invalid answer key: ${question.id}`)
+  assert.equal(question.options.filter(option => option.id === question.correctAnswer).length, 1, `Invalid answer key: ${question.id}`)
   assert.ok(question.solution, `Missing solution: ${question.id}`)
   prelimIds.add(question.id)
-  prelimTexts.add(question.question)
+  prelimTexts.add(normalizedText)
 }
 
 for (const section of IBPS_PO_PRELIMS.sections) {
@@ -65,19 +72,21 @@ assert.equal(IBPS_CLERK_PRELIMS.sections.reduce((total, section) => total + sect
 const clerkMainsCandidates = [...questions, ...prelimSeed, ...CLERK_MAINS_QUESTIONS]
 const seenClerkPrompts = new Set()
 const clerkMainsPool = clerkMainsCandidates.filter(question => {
-  if (seenClerkPrompts.has(question.question)) return false
-  seenClerkPrompts.add(question.question)
+  const normalizedText = normalizeQuestionText(question.question)
+  if (seenClerkPrompts.has(normalizedText)) return false
+  seenClerkPrompts.add(normalizedText)
   return true
 })
 const clerkQuestionIds = new Set(clerkMainsPool.map(question => question.id))
 assert.equal(clerkQuestionIds.size, clerkMainsPool.length, 'Duplicate question IDs in the IBPS Clerk Mains pool.')
-const clerkQuestionTexts = new Set(clerkMainsPool.map(question => question.question))
+const clerkQuestionTexts = new Set(clerkMainsPool.map(question => normalizeQuestionText(question.question)))
 assert.equal(clerkQuestionTexts.size, clerkMainsPool.length, 'Duplicate question text in the IBPS Clerk Mains pool.')
 
 for (const question of CLERK_MAINS_QUESTIONS) {
+  assert.ok(typeof question.id === 'string' && question.id, 'Missing permanent Clerk Mains question ID.')
   assert.equal(question.options.length, 4, `Expected four options: ${question.id}`)
   assert.equal(new Set(question.options.map(option => option.text)).size, 4, `Duplicate option text: ${question.id}`)
-  assert.ok(question.options.some(option => option.id === question.correctAnswer), `Invalid answer key: ${question.id}`)
+  assert.equal(question.options.filter(option => option.id === question.correctAnswer).length, 1, `Invalid answer key: ${question.id}`)
   assert.ok(question.solution, `Missing solution: ${question.id}`)
 }
 
@@ -94,3 +103,6 @@ assert.equal(clerkMainsQuestions, 160)
 assert.equal(clerkMainsMinutes, 125)
 assert.equal(clerkMainsMarks, 200)
 console.log('Validated IBPS Clerk mock patterns: 100 Prelims questions and 160 Mains questions / 200 marks / 125 minutes.')
+
+const globalUniquePrompts = new Set([...clerkMainsCandidates, ...PRELIMS_QUESTIONS].map(question => normalizeQuestionText(question.question)))
+console.log(`Available across the combined banks: ${globalUniquePrompts.size} unique normalized questions.`)

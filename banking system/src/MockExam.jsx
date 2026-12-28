@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, CircleHelp, Clock3, Maximize2, Minimize2, RotateCcw, Send, ShieldCheck, Sparkles, Timer, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CheckCircle2, CircleHelp, Clock3, Maximize2, Minimize2, RotateCcw, Send, ShieldCheck, Sparkles, Timer, X } from 'lucide-react'
+import { useAuth } from './auth/AuthContext.jsx'
 import { IBPS_CLERK_MAINS, IBPS_CLERK_PRELIMS, IBPS_PO_MAINS, IBPS_PO_PRELIMS } from './config/examPatterns.js'
 import seedMainsQuestions from './seed/mainsQuestions.json'
 import { GENERATED_MAINS_QUESTIONS } from './seed/generatedMainsQuestions.js'
@@ -7,6 +8,15 @@ import starterQuestions from './seed/questions.json'
 import { PRELIMS_QUESTIONS } from './seed/prelimsQuestions.js'
 import { CLERK_MAINS_QUESTIONS } from './seed/clerkMainsQuestions.js'
 import { removeLocalProgress, saveLocalProgress } from './lib/progressStorage.js'
+import {
+  loadCloudQuestionState,
+  readLocalQuestionHistory,
+  resetCloudQuestionHistory,
+  resetLocalQuestionHistory,
+  reserveCloudQuestionSet,
+  reserveGuestQuestionSet,
+} from './lib/questionHistory.js'
+import { isQuestionUnseen, normalizeQuestionText, selectUnseenSections, shuffleQuestionOptions } from './lib/questionSelection.js'
 import './mock.css'
 
 const mainsQuestions = [...seedMainsQuestions, ...GENERATED_MAINS_QUESTIONS]
@@ -15,13 +25,15 @@ const prelimsQuestions = [...starterQuestions, ...PRELIMS_QUESTIONS]
 function uniqueQuestionsByPrompt(questions) {
   const seen = new Set()
   return questions.filter(question => {
-    if (seen.has(question.question)) return false
-    seen.add(question.question)
+    const prompt = normalizeQuestionText(question.question)
+    if (seen.has(prompt)) return false
+    seen.add(prompt)
     return true
   })
 }
 
 const clerkMainsQuestions = uniqueQuestionsByPrompt([...mainsQuestions, ...starterQuestions, ...CLERK_MAINS_QUESTIONS])
+const allQuestions = [...mainsQuestions, ...prelimsQuestions, ...clerkMainsQuestions]
 
 const STATUS_LABELS = {
   'not-visited': 'Not visited',
@@ -29,10 +41,6 @@ const STATUS_LABELS = {
   answered: 'Answered',
   marked: 'Marked for review',
   'answered-marked': 'Answered and marked for review',
-}
-
-function shuffle(items) {
-  return [...items].sort(() => Math.random() - 0.5)
 }
 
 function formatTime(seconds) {
@@ -46,12 +54,6 @@ function getLocalDateKey() {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
-function readAnsweredQuestions(key) {
-  try {
-    return JSON.parse(localStorage.getItem(key) || '[]')
-  } catch { return [] }
-}
-
 function readActiveAttempt(key) {
   try {
     const active = JSON.parse(localStorage.getItem(key) || 'null')
@@ -61,29 +63,15 @@ function readActiveAttempt(key) {
   } catch { return null }
 }
 
-function buildPreviewSections(config, questions, answeredQuestions) {
-  return config.sections.map(section => {
-    const sourceSections = section.sourceSections || [section.id]
-    const availableQuestions = shuffle(questions.filter(question => sourceSections.includes(question.examSection || question.section) && (!config.questionDifficulty || question.difficulty === config.questionDifficulty) && !answeredQuestions.includes(question.id)))
-    const sectionQuestions = availableQuestions.slice(0, section.questions)
-    return {
-      ...section,
-      configuredQuestions: section.questions,
-      questions: sectionQuestions.length,
-      minutes: sectionQuestions.length ? Math.max(1, Math.round(section.minutes * sectionQuestions.length / section.questions)) : 0,
-      sourceQuestions: sectionQuestions,
-    }
-  }).filter(section => section.questions > 0)
-}
-
 function makeAttempt(sections) {
   return sections.map(section => {
-    const questions = section.sourceQuestions.map((source, index) => ({ ...source, id: `${section.id}-${index + 1}`, sourceId: source.id, options: shuffle(source.options) }))
+    const questions = section.sourceQuestions.map((source, index) => ({ ...shuffleQuestionOptions(source), id: `${section.id}-${index + 1}` }))
     return { questions, responses: questions.map(() => ({ answer: null, marked: false, visited: false })) }
   })
 }
 
 export default function MockExam({ onExit, pattern = IBPS_PO_MAINS }) {
+  const { user, loading: authLoading, cloudReady } = useAuth()
   const isPoMains = pattern.id === IBPS_PO_MAINS.id
   const questions = isPoMains
     ? mainsQuestions
@@ -96,7 +84,6 @@ export default function MockExam({ onExit, pattern = IBPS_PO_MAINS }) {
     [IBPS_CLERK_PRELIMS.id]: 'bankprep-clerk-prelims',
     [IBPS_CLERK_MAINS.id]: 'bankprep-clerk-mains',
   }[pattern.id]
-  const answeredKey = `${storagePrefix}-answered`
   const activeAttemptKey = `${storagePrefix}-active-attempt`
   const attemptDateKey = `${storagePrefix}-attempt-date`
   const [savedAttempt] = useState(() => readActiveAttempt(activeAttemptKey))
@@ -104,10 +91,14 @@ export default function MockExam({ onExit, pattern = IBPS_PO_MAINS }) {
   const [phase, setPhase] = useState(savedAttempt ? 'test' : 'setup')
   const [attempt, setAttempt] = useState(savedAttempt?.attempt || null)
   const [testSections, setTestSections] = useState(savedAttempt?.sections || null)
-  const [answeredQuestions, setAnsweredQuestions] = useState(() => readAnsweredQuestions(answeredKey))
+  const [questionHistory, setQuestionHistory] = useState(() => readLocalQuestionHistory(allQuestions))
+  const [dailyAttempts, setDailyAttempts] = useState({})
+  const [historyReady, setHistoryReady] = useState(false)
+  const [historyError, setHistoryError] = useState('')
+  const [startingTest, setStartingTest] = useState(false)
   const [sectionIndex, setSectionIndex] = useState(savedAttempt?.sectionIndex || 0)
   const [questionIndex, setQuestionIndex] = useState(savedAttempt?.questionIndex || 0)
-  const availableSections = useMemo(() => buildPreviewSections(pattern, questions, answeredQuestions), [pattern, questions, answeredQuestions])
+  const availableSections = useMemo(() => selectUnseenSections(pattern, questions, questionHistory), [pattern, questions, questionHistory])
   const config = { ...pattern, sections: testSections || availableSections }
   const sections = config.sections
   const [secondsLeft, setSecondsLeft] = useState(savedAttempt?.secondsLeft || 0)
@@ -123,15 +114,45 @@ export default function MockExam({ onExit, pattern = IBPS_PO_MAINS }) {
   const currentQuestion = attempt?.[sectionIndex]?.questions[questionIndex]
   const currentResponse = attempt?.[sectionIndex]?.responses[questionIndex]
   const currentResponses = attempt?.[sectionIndex]?.responses || []
-  const eligibleQuestions = questions.filter(question => pattern.sections.some(item => (item.sourceSections || [item.id]).includes(question.examSection || question.section)) && (!pattern.questionDifficulty || question.difficulty === pattern.questionDifficulty))
+  const eligibleQuestions = uniqueQuestionsByPrompt(questions.filter(question => pattern.sections.some(item => (item.sourceSections || [item.id]).includes(question.examSection || question.section)) && (!pattern.questionDifficulty || question.difficulty === pattern.questionDifficulty)))
   const uniqueQuestions = eligibleQuestions.length
-  const remainingUniqueQuestions = eligibleQuestions.filter(question => !answeredQuestions.includes(question.id)).length
-  const attemptedToday = attemptDate === getLocalDateKey()
+  const remainingUniqueQuestions = eligibleQuestions.filter(question => isQuestionUnseen(question, questionHistory)).length
+  const attemptedToday = attemptDate === getLocalDateKey() || dailyAttempts[pattern.id] === getLocalDateKey()
   const wrongAnswers = attempt ? attempt.flatMap((sectionAttempt, sectionNumber) => sectionAttempt.questions.flatMap((question, questionNumber) => {
     const response = sectionAttempt.responses[questionNumber]
     if (!response.answer || response.answer === question.correctAnswer) return []
     return [{ sectionName: sections[sectionNumber].name, questionNumber: questionNumber + 1, question, response }]
   })) : []
+
+  useEffect(() => {
+    let active = true
+    setHistoryReady(false)
+    setHistoryError('')
+    if (authLoading) return () => { active = false }
+    if (!user) {
+      setQuestionHistory(readLocalQuestionHistory(allQuestions))
+      setDailyAttempts({})
+      setHistoryReady(true)
+      return () => { active = false }
+    }
+    if (!cloudReady) {
+      setHistoryError('Question history is waiting for your Firebase account to finish syncing.')
+      return () => { active = false }
+    }
+
+    loadCloudQuestionState(user.uid).then(({ keys, dailyAttempts: savedAttempts }) => {
+      if (!active) return
+      const mergedHistory = [...new Set([...keys, ...readLocalQuestionHistory(allQuestions)])]
+      setQuestionHistory(mergedHistory)
+      setDailyAttempts(savedAttempts)
+      setAttemptDate(savedAttempts[pattern.id] || localStorage.getItem(attemptDateKey) || '')
+      setHistoryReady(true)
+    }).catch(loadError => {
+      if (!active) return
+      setHistoryError(`Could not load your saved question history: ${loadError.message || 'Unknown Firebase error'}`)
+    })
+    return () => { active = false }
+  }, [authLoading, cloudReady, user, pattern.id, attemptDateKey])
 
   useEffect(() => {
     if (phase !== 'test') return undefined
@@ -173,17 +194,6 @@ export default function MockExam({ onExit, pattern = IBPS_PO_MAINS }) {
   }, [phase, attempt, testSections, sectionIndex, questionIndex, secondsLeft, activeAttemptKey])
 
   useEffect(() => {
-    if (!attempt) return
-    const newlyAnswered = attempt.flatMap(sectionAttempt => sectionAttempt.questions.filter((question, index) => sectionAttempt.responses[index].answer).map(question => question.sourceId))
-    if (!newlyAnswered.length) return
-    const updated = [...new Set([...readAnsweredQuestions(answeredKey), ...newlyAnswered])]
-    if (updated.length !== answeredQuestions.length) {
-      saveLocalProgress(answeredKey, JSON.stringify(updated))
-      setAnsweredQuestions(updated)
-    }
-  }, [attempt, answeredQuestions.length, answeredKey])
-
-  useEffect(() => {
     const onFullscreenChange = () => setIsFullscreen(Boolean(document.fullscreenElement))
     document.addEventListener('fullscreenchange', onFullscreenChange)
     return () => document.removeEventListener('fullscreenchange', onFullscreenChange)
@@ -196,21 +206,56 @@ export default function MockExam({ onExit, pattern = IBPS_PO_MAINS }) {
     } : sectionAttempt))
   }
 
-  function startTest() {
+  async function startTest() {
     const today = getLocalDateKey()
-    if (!availableSections.length || localStorage.getItem(attemptDateKey) === today) return
-    const reservedQuestions = availableSections.flatMap(item => item.sourceQuestions.map(question => question.id))
-    const updatedAnswered = [...new Set([...answeredQuestions, ...reservedQuestions])]
-    saveLocalProgress(answeredKey, JSON.stringify(updatedAnswered))
-    setAnsweredQuestions(updatedAnswered)
-    saveLocalProgress(attemptDateKey, today)
-    setAttemptDate(today)
-    setTestSections(availableSections)
-    setAttempt(makeAttempt(availableSections))
-    setSectionIndex(0)
-    setQuestionIndex(0)
-    setSecondsLeft(availableSections[0].minutes * 60)
-    setPhase('test')
+    if (!historyReady || attemptedToday || startingTest) return
+    setStartingTest(true)
+    setHistoryError('')
+    try {
+      const reservation = user
+        ? await reserveCloudQuestionSet({
+          userId: user.uid,
+          pattern,
+          questions,
+          legacyHistory: readLocalQuestionHistory(allQuestions),
+          date: today,
+        })
+        : await reserveGuestQuestionSet({ pattern, questions, date: today, attemptDateKey, allQuestions })
+
+      setQuestionHistory(reservation.historyKeys)
+      setDailyAttempts(reservation.dailyAttempts || dailyAttempts)
+      if (reservation.limited) {
+        setAttemptDate(today)
+        return
+      }
+      if (!reservation.sections.length) return
+
+      if (user) saveLocalProgress(attemptDateKey, today)
+      setAttemptDate(today)
+      setTestSections(reservation.sections)
+      setAttempt(makeAttempt(reservation.sections))
+      setSectionIndex(0)
+      setQuestionIndex(0)
+      setSecondsLeft(reservation.sections[0].minutes * 60)
+      setPhase('test')
+    } catch (startError) {
+      setHistoryError(`Could not reserve unseen questions: ${startError.message || 'Unknown error'}`)
+    } finally {
+      setStartingTest(false)
+    }
+  }
+
+  async function resetHistory() {
+    setHistoryError('')
+    try {
+      if (user) {
+        await resetCloudQuestionHistory(user.uid)
+      }
+      resetLocalQuestionHistory()
+      setQuestionHistory([])
+    } catch (resetError) {
+      setHistoryError(`Could not reset question history: ${resetError.message || 'Unknown error'}`)
+    }
   }
 
   function moveToQuestion(index) {
@@ -264,11 +309,13 @@ export default function MockExam({ onExit, pattern = IBPS_PO_MAINS }) {
     <div className="mock-setup-heading"><div><div className="eyebrow"><span className="eyebrow-dot" /> UNIQUE-QUESTION PRACTICE PREVIEW</div><h1>{pattern.name}</h1><p>{pattern.difficulty ? `Question level: ${pattern.difficulty}. ` : ''}Questions appear once. One attempt is available per day.</p></div><span className="mock-level"><Sparkles size={14} />{pattern.difficulty?.toUpperCase() || 'MIXED'}</span></div>
     <div className="mock-total-strip"><div><strong>{totalQuestions}</strong><span>unique questions</span></div><div><strong>{totalMinutes}</strong><span>preview minutes</span></div><div><strong>{config.marking.incorrect}</strong><span>per wrong answer</span></div><div><strong>{maxMarks}</strong><span>maximum marks</span></div></div>
     <div className="mock-section-list"><div className="mock-list-heading"><span>SECTION</span><span>AVAILABLE / TARGET</span><span>PREVIEW TIME</span></div>{config.sections.map((item, index) => <div className="mock-section-row" key={item.id}><span className="mock-section-index">0{index + 1}</span><strong>{item.name}</strong><span>{item.questions} / {item.configuredQuestions}</span><span>{item.minutes} min</span></div>)}</div>
-    <div className="mock-notice"><CircleHelp size={17} /><div><strong>{remainingUniqueQuestions} unseen questions remain in this browser</strong><p>The {pattern.name} pattern targets {targetQuestions} questions in {targetMinutes} minutes. The question bank contains {uniqueQuestions} matching questions, so the preview uses only unseen questions and scales section time to match. It will not loop a question to fill the target count.</p></div></div>
-    {availableSections.length === 0 && <div className="mock-exam-caution"><CheckCircle2 size={15} />You’ve used every current question. Add new questions to continue without repeats.</div>}
+    <div className="mock-notice"><CircleHelp size={17} /><div><strong>{remainingUniqueQuestions} unseen questions remain in your question history</strong><p>The {pattern.name} pattern targets {targetQuestions} questions in {targetMinutes} minutes. The question bank contains {uniqueQuestions} matching questions, so the preview uses only unseen questions and scales section time to match. {user ? 'Your history is stored in Firebase for this account.' : 'Sign in to sync your history with your account.'}</p></div></div>
+    {historyReady && availableSections.length === 0 && <div className="mock-exam-caution"><CheckCircle2 size={15} />You’ve seen all {uniqueQuestions} questions currently available for this exam. Reset your question history to start a fresh revision round.</div>}
     {attemptedToday && <div className="mock-daily-limit"><Clock3 size={15} /><span>You’ve used today’s attempt. You can start another one tomorrow.</span></div>}
-    <div className="mock-setup-actions"><button className="button-primary" onClick={startTest} disabled={!availableSections.length || attemptedToday}><Timer size={16} />{attemptedToday ? 'Available tomorrow' : `Begin ${totalMinutes}-minute preview`}<ArrowRight size={15} /></button><button className="button-plain" onClick={onExit}>Not now</button></div>
-    <p className="mock-setup-footnote"><ShieldCheck size={14} />Guest attempt · Your in-progress test resumes if you return today.</p>
+    {historyError && <div className="mock-exam-caution" role="alert"><CircleHelp size={15} />{historyError}</div>}
+    {!historyReady && !historyError && <div className="mock-exam-caution"><Clock3 size={15} />Loading your question history…</div>}
+    <div className="mock-setup-actions"><button className="button-primary" onClick={startTest} disabled={!availableSections.length || attemptedToday || !historyReady || startingTest}><Timer size={16} />{startingTest ? 'Reserving questions…' : !historyReady ? 'Loading history…' : attemptedToday ? 'Available tomorrow' : `Begin ${totalMinutes}-minute preview`}<ArrowRight size={15} /></button><button className="button-plain" onClick={onExit}>Not now</button>{questionHistory.length > 0 && <button className="button-plain" onClick={resetHistory} disabled={!historyReady}>Reset Question History</button>}</div>
+    <p className="mock-setup-footnote"><ShieldCheck size={14} />Your in-progress test resumes if you return today.</p>
   </section>
 
   if (phase === 'results') return <section className="mock-results">

@@ -16,6 +16,18 @@ const COLOR = { Quantitative: 'mint', Reasoning: 'lavender', English: 'peach', '
 const ALL_TOPICS = TOPIC_GROUPS.flatMap(group => group.topics.map(name => ({ name, section: group.section })))
 const getSaved = key => { try { return JSON.parse(localStorage.getItem(key) || '[]') } catch { return [] } }
 const save = (key, value) => saveLocalProgress(key, JSON.stringify(value))
+const getLocalDateKey = () => {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+const getDailyFocus = () => {
+  try {
+    const saved = JSON.parse(localStorage.getItem('bankprep-daily-focus') || 'null')
+    return saved?.date === getLocalDateKey() ? { date: saved.date, count: Math.min(10, Math.max(0, Number(saved.count) || 0)) } : { date: getLocalDateKey(), count: 0 }
+  } catch {
+    return { date: getLocalDateKey(), count: 0 }
+  }
+}
 
 function App() {
   const { user, error: authError, syncStatus, signInWithGoogle, signOutUser, clearError } = useAuth()
@@ -30,6 +42,7 @@ function App() {
   const [mobileNav, setMobileNav] = useState(false)
   const [practice, setPractice] = useState(null)
   const [toast, setToast] = useState('')
+  const [dailyFocus, setDailyFocus] = useState(getDailyFocus)
 
   useEffect(() => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; saveLocalProgress('bankprep-theme', dark ? 'dark' : 'light') }, [dark])
   useEffect(() => { save('bankprep-bookmarks', bookmarks) }, [bookmarks])
@@ -40,21 +53,47 @@ function App() {
   const filteredTopics = useMemo(() => ALL_TOPICS.filter(topic => (activeSection === 'All topics' || topic.section === activeSection) && topic.name.toLowerCase().includes(search.toLowerCase())), [activeSection, search])
   const openTopic = topic => { setActiveTopic(topic); setPage('lesson'); setPractice(null); setMobileNav(false) }
   const startPractice = (topic, difficulty = 'All levels') => {
-    const seen = getSaved(`bankprep-seen-${topic.name}`)
+    const topicSeen = getSaved(`bankprep-seen-${topic.name}`)
+    const globalSeen = getSaved('bankprep-practice-seen')
+    const isFresh = item => !topicSeen.includes(item.id) && !globalSeen.includes(item.id)
     let options = questionBank.filter(item => item.topic === topic.name && (difficulty === 'All levels' || item.difficulty === difficulty))
-    if (!options.length) options = questionBank.filter(item => item.section === topic.section && (difficulty === 'All levels' || item.difficulty === difficulty))
-    if (!options.length) options = questionBank.filter(item => item.section === topic.section)
-    const fresh = options.filter(item => !seen.includes(item.id))
-    if (!fresh.length && options.length) { save(`bankprep-seen-${topic.name}`, []); options = [...options] }
-    const pool = fresh.length ? fresh : options
-    if (!pool.length) { setToast('This topic’s questions are being prepared. Try another topic for now.'); return }
+    let pool = options.filter(isFresh)
+    if (!pool.length) pool = questionBank.filter(item => item.section === topic.section && (difficulty === 'All levels' || item.difficulty === difficulty)).filter(isFresh)
+    if (!pool.length) pool = questionBank.filter(item => item.section === topic.section).filter(isFresh)
+    if (!pool.length) {
+      setToast('You have answered every available question in this set. New questions will appear as the bank grows.')
+      setPractice(null)
+      return
+    }
     const question = pool[Math.floor(Math.random() * pool.length)]
-    save(`bankprep-seen-${topic.name}`, [...(fresh.length ? seen : []), question.id])
     setPractice({ topic, question: { ...question, options: shuffle(question.options) }, selected: null, revealed: false, difficulty })
   }
   const nextQuestion = () => startPractice(practice.topic, practice.difficulty)
+  const addDailyFocus = () => {
+    setDailyFocus(current => {
+      const today = getLocalDateKey()
+      const next = { date: today, count: current.date === today ? Math.min(10, current.count + 1) : 1 }
+      saveLocalProgress('bankprep-daily-focus', JSON.stringify(next))
+      return next
+    })
+  }
+  const recordAnsweredQuestion = question => {
+    if (!question) return
+    const topicKey = `bankprep-seen-${practice.topic.name}`
+    const topicSeen = getSaved(topicKey)
+    const globalSeen = getSaved('bankprep-practice-seen')
+    if (!topicSeen.includes(question.id)) save(topicKey, [...topicSeen, question.id])
+    if (!globalSeen.includes(question.id)) save('bankprep-practice-seen', [...globalSeen, question.id])
+    addDailyFocus()
+    window.dispatchEvent(new CustomEvent('bankprep:lesson-progress', { detail: { topicName: practice.topic.name } }))
+  }
   const toggleBookmark = topic => setBookmarks(current => current.includes(topic.name) ? current.filter(name => name !== topic.name) : [...current, topic.name])
-  const markCompleted = topic => { setCompleted(current => current.includes(topic.name) ? current.filter(name => name !== topic.name) : [...current, topic.name]); setToast(completed.includes(topic.name) ? 'Removed from completed topics' : 'Topic marked as complete') }
+  const markCompleted = topic => {
+    const wasCompleted = completed.includes(topic.name)
+    setCompleted(current => current.includes(topic.name) ? current.filter(name => name !== topic.name) : [...current, topic.name])
+    if (!wasCompleted) addDailyFocus()
+    setToast(wasCompleted ? 'Removed from completed topics' : 'Topic marked as complete')
+  }
   const navigate = target => { setPage(target); setPractice(null); setActiveTopic(null); setMobileNav(false) }
 
   return <div className="app-shell">
@@ -65,7 +104,6 @@ function App() {
       <nav className="main-nav" aria-label="Main navigation">
         <button className={`nav-item ${page === 'home' ? 'active' : ''}`} onClick={() => navigate('home')}><Home size={18} /><span>Overview</span></button>
         <button className={`nav-item ${page === 'topics' || page === 'lesson' ? 'active' : ''}`} onClick={() => navigate('topics')}><BookOpen size={18} /><span>Learn & practice</span><ChevronRight className="nav-chevron" size={15} /></button>
-        <button className={`nav-item ${page === 'mock' ? 'active' : ''}`} onClick={() => navigate('mock')}><Timer size={18} /><span>IBPS PO Mains mock</span></button>
         <button className={`nav-item ${page === 'mock-prelims' ? 'active' : ''}`} onClick={() => navigate('mock-prelims')}><Timer size={18} /><span>IBPS PO Prelims mock</span></button>
         <button className={`nav-item ${page === 'clerk-prelims' ? 'active' : ''}`} onClick={() => navigate('clerk-prelims')}><Timer size={18} /><span>IBPS Clerk Prelims mock</span></button>
         <button className={`nav-item ${page === 'clerk-mains' ? 'active' : ''}`} onClick={() => navigate('clerk-mains')}><Timer size={18} /><span>IBPS Clerk Mains mock</span></button>
@@ -77,7 +115,7 @@ function App() {
         {TOPIC_GROUPS.map(group => <button key={group.section} className={`section-link ${activeSection === group.section ? 'selected' : ''}`} onClick={() => { setActiveSection(group.section); navigate('topics') }}><span className={`section-dot ${COLOR[group.section]}`} />{group.shortName}<span className="section-total">{group.topics.length}</span></button>)}
       </div>
       <div className="sidebar-bottom">
-        <div className="focus-card"><div className="focus-head"><span className="focus-icon"><Flame size={15} /></span><span>Daily focus</span><span className="focus-days">0/10</span></div><div className="focus-track"><span /></div><p>Small steps, strong scores.</p></div>
+        <div className="focus-card"><div className="focus-head"><span className="focus-icon"><Flame size={15} /></span><span>Daily focus</span><span className="focus-days">{dailyFocus.count}/10</span></div><div className="focus-track"><span style={{ width: `${dailyFocus.count * 10}%` }} /></div><p>{dailyFocus.count >= 10 ? 'Daily focus complete.' : 'Small steps, strong scores.'}</p></div>
         <button className="nav-item settings-link" onClick={() => setToast('Settings are coming soon')}><Settings2 size={18} /><span>Settings</span></button>
         <div className="profile-row"><div className="avatar">{user?.displayName?.[0]?.toUpperCase() || user?.email?.[0]?.toUpperCase() || 'G'}</div><div className="profile-copy"><strong>{user?.displayName || user?.email || 'Guest learner'}</strong><span>{user ? syncStatus === 'syncing' ? 'Saving progress…' : syncStatus === 'error' ? 'Progress sync issue' : 'Synced to Google' : 'Sign in to sync progress'}</span></div><MoreHorizontal size={19} /></div>
       </div>
@@ -85,10 +123,10 @@ function App() {
     {mobileNav && <button className="scrim" onClick={() => setMobileNav(false)} aria-label="Close navigation" />}
 
     <main className="main-content">
-      <header className="topbar"><button className="mobile-menu icon-button" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu size={20} /></button><div className="breadcrumbs"><span>BankPrep</span><ChevronRight size={14} /><strong>{page === 'lesson' ? activeTopic?.name : page === 'topics' ? 'Learn & practice' : page === 'revision' ? 'Revision list' : page === 'mock' ? 'IBPS PO Mains mock' : page === 'mock-prelims' ? 'IBPS PO Prelims mock' : page === 'clerk-prelims' ? 'IBPS Clerk Prelims mock' : page === 'clerk-mains' ? 'IBPS Clerk Mains mock' : 'Overview'}</strong></div><div className="topbar-actions"><label className="exam-select-wrap"><GraduationCap size={16} /><select aria-label="Select target exam" value={exam} onChange={event => setExam(event.target.value)}>{EXAMS.map(item => <option key={item}>{item}</option>)}</select><ChevronDown size={14} /></label><button className="icon-button theme-toggle" onClick={() => setDark(value => !value)} aria-label={`Switch to ${dark ? 'light' : 'dark'} mode`}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button>{user ? <button className="auth-button" onClick={signOutUser} title={`Signed in as ${user.email || user.displayName}`} aria-label="Sign out"><LogOut size={15} /><span className="auth-action-label">Sign out</span></button> : <button className="auth-button" onClick={signInWithGoogle} title="Sign in with Google" aria-label="Sign in with Google"><span className="google-mark">G</span><span className="auth-action-label">Sign in</span><LogIn size={15} /></button>}</div></header>
+      <header className="topbar"><button className="mobile-menu icon-button" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu size={20} /></button><div className="breadcrumbs"><span>BankPrep</span><ChevronRight size={14} /><strong>{page === 'lesson' ? activeTopic?.name : page === 'topics' ? 'Learn & practice' : page === 'revision' ? 'Revision list' : page === 'mock' ? 'IBPS PO Mains mock' : page === 'mock-prelims' ? 'IBPS PO Prelims mock' : page === 'clerk-prelims' ? 'IBPS Clerk Prelims mock' : page === 'clerk-mains' ? 'IBPS Clerk Mains mock' : 'Overview'}</strong></div><div className="topbar-actions"><label className="exam-select-wrap"><GraduationCap size={16} /><select aria-label="Select target exam" value={exam} onChange={event => setExam(event.target.value)}>{EXAMS.map(item => <option key={item}>{item}</option>)}</select><ChevronDown size={14} /></label><button className="icon-button theme-toggle" onClick={() => setDark(value => !value)} aria-label={`Switch to ${dark ? 'light' : 'dark'} mode`}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button>{user ? <button className="top-avatar profile-avatar-button" onClick={signOutUser} title={`Signed in as ${user.email || user.displayName}. Click to sign out.`} aria-label="Sign out">{(user?.displayName?.trim()[0] || user?.email?.trim()[0] || 'G').toUpperCase()}</button> : <button className="top-avatar profile-avatar-button" onClick={signInWithGoogle} title="Sign in with Google" aria-label="Sign in with Google">G</button>}</div></header>
       <div className="page-wrap">
         {authError && <div className="auth-feedback" role="alert"><span>{authError}</span><button className="icon-button" onClick={clearError} aria-label="Dismiss sign-in message"><X size={15} /></button></div>}
-        {page === 'home' && <HomePage exam={exam} completed={completed} bookmarks={bookmarks} onBrowse={() => { setActiveSection('All topics'); navigate('topics') }} onStart={() => startPractice(ALL_TOPICS.find(item => questionBank.some(question => question.topic === item.name)) || ALL_TOPICS[0])} onOpenTopic={openTopic} onMock={() => navigate('mock')} />}
+        {page === 'home' && <HomePage exam={exam} completed={completed} bookmarks={bookmarks} dailyFocus={dailyFocus} onBrowse={() => { setActiveSection('All topics'); navigate('topics') }} onStart={() => startPractice(ALL_TOPICS.find(item => questionBank.some(question => question.topic === item.name)) || ALL_TOPICS[0])} onOpenTopic={openTopic} onMock={() => navigate('mock')} />}
         {page === 'topics' && <TopicsPage topics={filteredTopics} groups={TOPIC_GROUPS} activeSection={activeSection} setActiveSection={setActiveSection} search={search} setSearch={setSearch} completed={completed} bookmarks={bookmarks} onOpen={openTopic} />}
         {page === 'lesson' && activeTopic && <LessonPage topic={activeTopic} completed={completed} bookmarked={bookmarks.includes(activeTopic.name)} onBookmark={() => toggleBookmark(activeTopic)} onComplete={() => markCompleted(activeTopic)} onPractice={startPractice} onBack={() => navigate('topics')} />}
         {page === 'mock' && <MockExam onExit={() => navigate('home')} />}
@@ -99,7 +137,10 @@ function App() {
       </div>
       <footer className="page-footer"><span>Made for the next version of you.</span><span><ShieldCheck size={14} />{user ? ' Your progress syncs to your Google account' : ' Your progress stays on this device'}</span></footer>
     </main>
-    {practice && <PracticeModal practice={practice} onSelect={answer => setPractice(current => ({ ...current, selected: answer, revealed: true }))} onNext={nextQuestion} onClose={() => setPractice(null)} />}
+    {practice && <PracticeModal practice={practice} onSelect={answer => setPractice(current => {
+      if (!current.revealed) recordAnsweredQuestion(current.question)
+      return { ...current, selected: answer, revealed: true }
+    })} onNext={nextQuestion} onClose={() => setPractice(null)} />}
     {toast && <div className="toast"><CheckCircle2 size={17} />{toast}</div>}
   </div>
 }
@@ -116,13 +157,13 @@ function Root() {
 
 function shuffle(items) { return [...items].sort(() => Math.random() - 0.5) }
 
-function HomePage({ exam, completed, bookmarks, onBrowse, onStart, onOpenTopic, onMock }) {
+function HomePage({ exam, completed, bookmarks, dailyFocus, onBrowse, onStart, onOpenTopic, onMock }) {
   const featured = ['Simplification', 'Puzzles (Floor, Box, Day/Month)', 'Reading Comprehension', 'Banking Awareness (RBI, NABARD, SEBI, IRDAI, SIDBI, EXIM)'].map(name => ALL_TOPICS.find(item => item.name === name)).filter(Boolean)
   return <>
     <section className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-dot" /> YOUR PREP, IN ONE PLACE</div><h1>A little sharper<br /><span>every day.</span></h1><p className="welcome-copy">A calm space to learn the concepts, build your speed, and feel ready for exam day.</p><div className="welcome-buttons"><button className="button-primary" onClick={onStart}><Target size={17} />Start a practice question<ArrowRight size={16} /></button><button className="button-plain" onClick={onBrowse}>Explore topics<ArrowRight size={16} /></button></div></div><div className="hero-art" aria-label="Illustration of a study plan"><div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="hero-stamp"><Sparkles size={16} /><span>YOUR {exam.toUpperCase()} JOURNEY</span></div><div className="hero-note note-top"><span className="note-mark green-mark"><Check size={14} /></span><div><strong>Concepts first</strong><span>Build real understanding</span></div></div><div className="hero-note note-bottom"><span className="note-mark blue-mark"><Timer size={14} /></span><div><strong>Practice at your pace</strong><span>One question at a time</span></div></div><div className="hero-orb"><div className="orb-inner"><span className="orb-number">01</span><span className="orb-word">PREP<br />WITH<br />PURPOSE</span></div><span className="orb-sparkle">✳</span></div></div></section>
     <section className="stats-strip" aria-label="Study progress"><div className="stat-item"><span className="stat-icon blue-stat"><BookOpen size={17} /></span><div><strong>{completed.length}<small> topics</small></strong><span>completed</span></div></div><div className="stat-item"><span className="stat-icon green-stat"><CheckCircle2 size={17} /></span><div><strong>{questionBank.length}<small>+</small></strong><span>starter questions</span></div></div><div className="stat-item"><span className="stat-icon orange-stat"><Bookmark size={17} /></span><div><strong>{bookmarks.length}</strong><span>saved to revise</span></div></div><div className="stat-note"><span className="note-arrow"><ArrowUpRight size={16} /></span><span>Steady practice beats<br />last-minute cramming.</span></div></section>
     <section className="section-block"><div className="section-heading"><div><div className="eyebrow">A GOOD PLACE TO BEGIN</div><h2>Pick up where it matters</h2></div><button className="text-action" onClick={onBrowse}>View all topics <ArrowRight size={15} /></button></div><div className="featured-grid">{featured.map((topic, index) => <button className={`featured-card ${COLOR[topic.section]}`} key={topic.name} onClick={() => onOpenTopic(topic)}><div className="featured-top"><span className="featured-index">{String(index + 1).padStart(2, '0')} / START HERE</span><span className="arrow-chip"><ArrowUpRight size={16} /></span></div><div className="featured-copy"><span className="featured-section">{topic.section}</span><strong>{topic.name}</strong></div><div className="featured-footer"><span>Concept notes + practice</span><span className="featured-arrow"><ArrowDownRight size={17} /></span></div></button>)}</div></section>
-    <section className="lower-grid"><div className="section-block subjects-block"><div className="section-heading"><div><div className="eyebrow">THE FULL SYLLABUS</div><h2>Build your foundation</h2></div><button className="small-link" onClick={onBrowse}>Browse all <ArrowRight size={14} /></button></div><div className="subject-list">{TOPIC_GROUPS.slice(0, 4).map(group => <button className="subject-row" key={group.section} onClick={onBrowse}><span className={`subject-symbol ${COLOR[group.section]}`}>{ICONS[group.section]}</span><span className="subject-name"><strong>{group.shortName}</strong><small>{group.topics.slice(0, 3).join(' · ')}</small></span><span className="subject-count">{group.topics.length} topics</span><ChevronRight size={16} /></button>)}</div></div><aside className="daily-card"><div className="daily-top"><span className="daily-icon"><Flame size={17} /></span><span>YOUR DAILY PRACTICE</span><span className="daily-tag">COMING SOON</span></div><h3>Consistency<br />is a superpower.</h3><p>Your daily mixed quiz and streak tracker are part of the next study update.</p><div className="daily-bottom"><span className="daily-progress"><i /><i /><i /><i /><i /><i /><i /></span><span>Build a small habit</span></div></aside></section>
+    <section className="lower-grid"><div className="section-block subjects-block"><div className="section-heading"><div><div className="eyebrow">THE FULL SYLLABUS</div><h2>Build your foundation</h2></div><button className="small-link" onClick={onBrowse}>Browse all <ArrowRight size={14} /></button></div><div className="subject-list">{TOPIC_GROUPS.slice(0, 4).map(group => <button className="subject-row" key={group.section} onClick={onBrowse}><span className={`subject-symbol ${COLOR[group.section]}`}>{ICONS[group.section]}</span><span className="subject-name"><strong>{group.shortName}</strong><small>{group.topics.slice(0, 3).join(' · ')}</small></span><span className="subject-count">{group.topics.length} topics</span><ChevronRight size={16} /></button>)}</div></div><aside className="daily-card"><div className="daily-top"><span className="daily-icon"><Flame size={17} /></span><span>YOUR DAILY PRACTICE</span><span className="daily-tag">{dailyFocus.count}/10 COMPLETE</span></div><h3>Consistency<br />is a superpower.</h3><p>Complete topic lessons or answer practice questions to grow today's focus score.</p><div className="daily-bottom"><span className="daily-progress">{Array.from({ length: 10 }, (_, index) => <i key={index} style={{ background: index < dailyFocus.count ? '#6dc8a1' : '#ffffff35' }} />)}</span><span>{dailyFocus.count >= 10 ? 'Goal complete' : 'Build a small habit'}</span></div></aside></section>
     <section className="bottom-banner"><span className="banner-illustration"><Trophy size={20} /></span><div><strong>Ready for the full-length challenge?</strong><span>IBPS PO Mains · 150 questions · 180 minutes · Difficult</span></div><button onClick={onMock}>View mock pattern <ArrowRight size={15} /></button></section>
   </>
 }
@@ -133,10 +174,69 @@ function TopicsPage({ topics, groups, activeSection, setActiveSection, search, s
 
 function LessonPage({ topic, completed, bookmarked, onBookmark, onComplete, onPractice, onBack }) {
   const [difficulty, setDifficulty] = useState('All levels')
+  const progressKey = `bankprep-topic-progress-${topic.name}`
+  const [progress, setProgress] = useState(() => {
+    if (completed.includes(topic.name)) return 100
+    return Math.min(100, Math.max(25, Number(localStorage.getItem(progressKey) || 25)))
+  })
+  useEffect(() => {
+    if (completed.includes(topic.name)) {
+      setProgress(100)
+      saveLocalProgress(progressKey, '100')
+      return
+    }
+    setProgress(current => {
+      const next = Math.max(25, current)
+      saveLocalProgress(progressKey, String(next))
+      return next
+    })
+  }, [progressKey, topic.name, completed])
+  useEffect(() => {
+    const addPracticeProgress = event => {
+      if (event.detail?.topicName !== topic.name) return
+      setProgress(current => {
+        const next = Math.min(100, current + 25)
+        saveLocalProgress(progressKey, String(next))
+        return next
+      })
+    }
+    window.addEventListener('bankprep:lesson-progress', addPracticeProgress)
+    return () => window.removeEventListener('bankprep:lesson-progress', addPracticeProgress)
+  }, [progressKey, topic.name])
+  useEffect(() => {
+    const card = document.querySelector('.lesson-progress-card')
+    if (!card) return
+    const ring = card.querySelector('.progress-ring')
+    const ringText = ring?.querySelector('span')
+    const status = card.querySelector('.progress-top span:last-child')
+    const message = card.querySelector(':scope > p')
+    if (ring) ring.style.background = `conic-gradient(#4b9e79 ${progress * 3.6}deg,#edf0f3 0)`
+    if (ringText) ringText.innerHTML = `${progress}<small>%</small>`
+    if (status) status.textContent = progress >= 100 ? 'DONE' : 'IN PROGRESS'
+    if (message) message.textContent = progress >= 100 ? 'Nice work. Keep the momentum going.' : 'Make this topic yours, one step at a time.'
+  }, [progress])
   const group = TOPIC_GROUPS.find(item => item.section === topic.section)
   const questions = questionBank.filter(item => item.topic === topic.name)
   const examples = questions.slice(0, 3)
   const tips = getLesson(topic)
+  const advanceExampleProgress = () => {
+    setProgress(current => {
+      const next = Math.min(100, current + 25)
+      saveLocalProgress(progressKey, String(next))
+      return next
+    })
+  }
+  useEffect(() => {
+    const examples = document.querySelectorAll('.lesson-main .example-card')
+    const seen = new WeakSet()
+    const handleOpen = event => {
+      if (!event.currentTarget.open || seen.has(event.currentTarget)) return
+      seen.add(event.currentTarget)
+      advanceExampleProgress()
+    }
+    examples.forEach(example => example.addEventListener('toggle', handleOpen))
+    return () => examples.forEach(example => example.removeEventListener('toggle', handleOpen))
+  }, [topic.name])
   return <div className="lesson-page"><button className="back-link" onClick={onBack}><ArrowLeft size={15} /> All topics</button><div className="lesson-title-row"><div><div className="eyebrow"><span className={`section-dot ${COLOR[topic.section]}`} /> {group?.section.toUpperCase()} <span className="eyebrow-divider">/</span> LEARN</div><h1>{topic.name}</h1><p>{tips.intro}</p></div><button className={`icon-button bookmark-button ${bookmarked ? 'is-bookmarked' : ''}`} onClick={onBookmark} aria-label={bookmarked ? 'Remove bookmark' : 'Bookmark topic'} title={bookmarked ? 'Remove bookmark' : 'Bookmark topic'}><Bookmark size={19} fill={bookmarked ? 'currentColor' : 'none'} /></button></div><div className="lesson-layout"><div className="lesson-main"><section className="lesson-card concept-card"><div className="card-kicker"><span className="kicker-symbol"><BookOpen size={15} /></span> THE IDEA</div><h2>Understand the concept</h2><p>{tips.concept}</p><div className="key-idea"><Sparkles size={16} /><span>{tips.key}</span></div></section><section className="lesson-card shortcut-card"><div className="card-kicker"><span className="kicker-symbol shortcut-symbol"><Command size={14} /></span> QUICK REFERENCE</div><h2>Formula &amp; useful approach</h2><div className="formula-box"><span>{tips.formula}</span><span className="formula-note">{tips.shortcut}</span></div></section><section className="examples-section"><div className="examples-heading"><div><div className="eyebrow">LEARN BY DOING</div><h2>Worked examples</h2></div><span className="example-count">{examples.length ? `${examples.length} examples` : 'Practice examples coming soon'}</span></div>{examples.length ? <div className="example-stack">{examples.map((question, index) => <ExampleCard key={question.id} question={question} index={index} />)}</div> : <div className="empty-examples"><CircleHelp size={20} /><span>We're adding worked examples for this topic. Explore the concept notes above and browse practice questions from the same section.</span></div>}</section><div className="practice-launch"><div className="difficulty-control" role="group" aria-label="Choose practice difficulty">{['All levels', 'Easy', 'Medium', 'Hard'].map(level => <button key={level} className={difficulty === level ? 'selected' : ''} aria-pressed={difficulty === level} onClick={() => setDifficulty(level)}>{level}</button>)}</div><button className="button-primary start-practice" onClick={() => onPractice(topic, difficulty)}><Target size={17} />Start practice<ArrowRight size={16} /></button></div></div><aside className="lesson-side"><div className="lesson-progress-card"><div className="progress-top"><span>YOUR PROGRESS</span><span>{completed.includes(topic.name) ? 'DONE' : 'IN PROGRESS'}</span></div><div className="progress-ring"><span>{completed.includes(topic.name) ? '100' : '0'}<small>%</small></span></div><p>{completed.includes(topic.name) ? 'Nice work. Keep the momentum going.' : 'Make this topic yours, one step at a time.'}</p><button className={`complete-button ${completed.includes(topic.name) ? 'done' : ''}`} onClick={onComplete}>{completed.includes(topic.name) ? <><Check size={15} />Completed</> : 'Mark as completed'}</button></div><div className="side-tip"><span className="tip-icon"><Sparkles size={15} /></span><strong>A small reminder</strong><p>{tips.reminder}</p></div><div className="side-meta"><span><Clock3 size={15} />Typical study time</span><strong>8–12 minutes</strong><span><ListChecks size={15} />Practice questions</span><strong>{questions.length || 'Coming soon'}</strong></div></aside></div></div>
 }
 

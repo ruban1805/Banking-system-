@@ -1,0 +1,35 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/private/{documentId} {
+      allow read: if request.auth != null
+        && request.auth.uid == userId
+        && documentId in ['progress', 'question-history'];
+
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && (
+          (documentId == 'progress'
+            && request.resource.data.keys().hasOnly(['state', 'updatedAt'])
+            && request.resource.data.state is map
+            && request.resource.data.updatedAt is timestamp)
+          ||
+          (documentId == 'question-history'
+            && request.resource.data.keys().hasOnly(['keys', 'dailyAttempts', 'updatedAt'])
+            && request.resource.data.keys().hasAll(['keys', 'dailyAttempts', 'updatedAt'])
+            && request.resource.data['keys'] is list
+            && request.resource.data['keys'].size() <= 25000
+            && request.resource.data['dailyAttempts'] is map
+            && request.resource.data['dailyAttempts'].keys().hasOnly([
+              'ibps-po-mains',
+              'ibps-po-prelims',
+              'ibps-clerk-prelims',
+              'ibps-clerk-mains'
+            ])
+            && request.resource.data.updatedAt is timestamp)
+        );
+
+      allow delete: if false;
+    }
+  }
+}
